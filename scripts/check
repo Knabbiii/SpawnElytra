@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$(readlink -f "$0")")/.."
+
+# Minecraft 26.3 / build.gradle `options.release = 25` requires a JDK 25+ compiler.
+java_major() {
+  "$1" -version 2>&1 | sed -nE 's/.*version "([0-9]+).*/\1/p' | head -n 1
+}
+
+has_jdk25() {
+  [[ -n "${1:-}" && -x "$1/bin/java" ]] && (( $(java_major "$1/bin/java") >= 25 ))
+}
+
+if ! has_jdk25 "${JAVA_HOME:-}"; then
+  for candidate in /usr/lib/jvm/java-25-openjdk /usr/lib/jvm/java-25-* /usr/lib/jvm/temurin-25-* /usr/lib/jvm/jdk-25*; do
+    if has_jdk25 "$candidate"; then
+      export JAVA_HOME="$candidate"
+      break
+    fi
+  done
+fi
+
+if ! has_jdk25 "${JAVA_HOME:-}"; then
+  echo "scripts/check: JDK 25+ is required (build targets release 25); set JAVA_HOME or install JDK 25" >&2
+  exit 1
+fi
+export PATH="$JAVA_HOME/bin:$PATH"
+
+./gradlew --no-daemon build
+
+mod_version=$(sed -nE 's/^mod_version=(.*)$/\1/p' gradle.properties | tr -d '\r')
+archives_base_name=$(sed -nE 's/^archives_base_name=(.*)$/\1/p' gradle.properties | tr -d '\r')
+[[ -n "$mod_version" && -n "$archives_base_name" ]] || {
+  echo "scripts/check: mod_version/archives_base_name missing from gradle.properties" >&2
+  exit 1
+}
+
+jar_path="build/libs/${archives_base_name}-${mod_version}.jar"
+sources_path="build/libs/${archives_base_name}-${mod_version}-sources.jar"
+[[ -f "$jar_path" ]] || { echo "scripts/check: missing $jar_path" >&2; exit 1; }
+[[ -f "$sources_path" ]] || { echo "scripts/check: missing $sources_path" >&2; exit 1; }
+
+entries=$(jar tf "$jar_path")
+for required in \
+  META-INF/MANIFEST.MF \
+  fabric.mod.json \
+  spawnelytra.mixins.json \
+  spawnelytra.client.mixins.json \
+  dev/kkazi/spawnelytra/SpawnElytraMod.class \
+  dev/kkazi/spawnelytra/SpawnElytraListener.class \
+  dev/kkazi/spawnelytra/mixin/LivingEntityMixin.class \
+  dev/kkazi/spawnelytra/mixin/ServerGamePacketListenerMixin.class; do
+  if ! grep -Fxq "$required" <<<"$entries"; then
+    echo "scripts/check: jar is missing $required" >&2
+    exit 1
+  fi
+done
+
+tmp_dir=$(mktemp -d)
+trap 'rm -rf "$tmp_dir"' EXIT
+(cd "$tmp_dir" && jar xf "$OLDPWD/$jar_path" fabric.mod.json)
+
+if grep -q '\${' "$tmp_dir/fabric.mod.json"; then
+  echo "scripts/check: unexpanded Gradle placeholder in fabric.mod.json" >&2
+  exit 1
+fi
+grep -Fq "\"id\": \"spawnelytra\"" "$tmp_dir/fabric.mod.json" || {
+  echo "scripts/check: unexpected mod id in fabric.mod.json" >&2
+  exit 1
+}
+grep -Fq "\"version\": \"${mod_version}\"" "$tmp_dir/fabric.mod.json" || {
+  echo "scripts/check: fabric.mod.json version does not match gradle.properties (${mod_version})" >&2
+  exit 1
+}
+
+echo "smoke: ${jar_path} OK (version ${mod_version})"
