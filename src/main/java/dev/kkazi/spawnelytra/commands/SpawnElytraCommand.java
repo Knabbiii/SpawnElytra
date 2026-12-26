@@ -5,11 +5,13 @@ import com.mojang.brigadier.context.CommandContext;
 import dev.kkazi.spawnelytra.SpawnElytraListener;
 import dev.kkazi.spawnelytra.SpawnElytraMod;
 import dev.kkazi.spawnelytra.config.ModConfig;
-import dev.kkazi.spawnelytra.util.PermissionUtil;
 import me.shedaniel.autoconfig.AutoConfig;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.permissions.PermissionCheck;
+import net.minecraft.server.permissions.PermissionProviderCheck;
+import net.minecraft.server.permissions.Permissions;
 
 public class SpawnElytraCommand {
     
@@ -18,7 +20,7 @@ public class SpawnElytraCommand {
             .then(Commands.literal("info")
                 .executes(SpawnElytraCommand::executeInfo))
             .then(Commands.literal("reload")
-                .requires(source -> PermissionUtil.hasPermission(source, "spawnelytra.admin", 2))
+                .requires(new PermissionProviderCheck<CommandSourceStack>(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
                 .executes(SpawnElytraCommand::executeReload)));
     }
     
